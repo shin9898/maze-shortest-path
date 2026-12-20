@@ -6,7 +6,7 @@
 
 A Python 3.13 program (standard library only) that reads grid mazes and writes, for each one, the length of the shortest path from `S` to `E`, or `-1` when there is none. Moves go up, down, left or right; `#` is a wall and the grid edge stops a move.
 
-It runs a bidirectional breadth-first search one whole level at a time, with the per-cell work done inside C (`map`, `itertools.chain`, `set` intersection), over cell numbers that are offsets into the input file: the LF ending each row doubles as a wall column, so no bounds checks are needed.
+It runs a bidirectional breadth-first search one whole level at a time, always expanding the smaller frontier, over a `bytearray` copy of each maze padded with a wall row above and below; the LF ending each row doubles as a wall column, so no move needs a bounds check. A one-cell frontier (a corridor) is stepped without building a list per level.
 
 ## Run it
 

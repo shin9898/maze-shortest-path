@@ -6,48 +6,123 @@ one answer line per maze to /output/<id>.out.  For local runs, pass the
 input and output paths as arguments.
 """
 import sys
-from itertools import compress, repeat, chain
-from operator import add
 
 
 def solve(data, mask, a, e):
     """Return the answer for the maze occupying data[a:e] (rows end in LF).
 
-    Cell numbers are offsets into the file, so a row is W = C + 1 apart and
-    the LF column is never open.  ``unseen`` holds the open cells of this
-    maze only, which is what keeps moves off the top and bottom edges too.
+    ``vis`` is the maze's bytes mapped through ``mask`` (open cell = 6,
+    wall or LF = 0) with W zero bytes before it and W + 1 after it, where
+    W = C + 1.  A cell's neighbours are v +- 1 and v +- W: the LF ending
+    every row is the wall column at the sides and the zero padding is the
+    wall row above and below, so no move needs a bounds check or can wrap.
 
-    Bidirectional BFS, a whole level at a time, with every per-cell step
-    done by C code (map/chain/set): expand the smaller frontier; the two
-    frontiers stay in ``unseen`` until they are expanded, so the first level
-    whose new cells touch the other frontier gives the distance.  The grid is
-    bipartite, so a frontier's neighbours never include its own cells.
+    Bidirectional BFS a whole level at a time, always expanding the side
+    with the smaller frontier.  Cells reached from S are marked 2, from E
+    4; the side being expanded tests ``vis[v] & other`` (6 = unseen or the
+    other side's mark), so a single test skips walls and its own cells, and
+    reaching the other side's mark ends the search.  Expanding whole levels
+    makes the first meeting a shortest path: da + 1 + db moves.
     """
-    s = data.find(b'S', a, e)
-    t = data.find(b'E', a, e)
     w = data.find(b'\n', a, e)
     w = (e if w < 0 else w) - a + 1
-    unseen = set(compress(range(a, e), memoryview(mask)[a:e]))
-    fa = {s}
-    fb = {t}
+    vis = bytearray(w) + mask[a:e] + bytes(w + 1)
+    s = data.find(b'S', a, e) - a + w
+    t = data.find(b'E', a, e) - a + w
+    vis[s] = 2
+    vis[t] = 4
+    fa = [s]
+    fb = [t]
     da = db = 0
-    r1 = repeat(1)
-    r2 = repeat(-1)
-    r3 = repeat(w)
-    r4 = repeat(-w)
-    keep = unseen.intersection
+    ma, ta = 2, 4  # side being expanded: its mark, the other side's mark
     while True:
         if len(fa) > len(fb):
             fa, fb = fb, fa
             da, db = db, da
-        new = keep(chain(map(add, fa, r1), map(add, fa, r2),
-                         map(add, fa, r3), map(add, fa, r4)))
-        if not new:
+            ma, ta = ta, ma
+        if len(fa) == 1:
+            # Corridor fast path: while this side's frontier is one cell it
+            # stays the smaller (or equal) side, so keep stepping it without
+            # building a list per level until it forks or dies out.
+            u = fa[0]
+            while True:
+                k = -1
+                more = None
+                v = u + 1
+                if vis[v] & ta:
+                    if vis[v] == ta:
+                        return da + db + 1
+                    vis[v] = ma
+                    k = v
+                v = u - 1
+                if vis[v] & ta:
+                    if vis[v] == ta:
+                        return da + db + 1
+                    vis[v] = ma
+                    if k < 0:
+                        k = v
+                    else:
+                        more = [k, v]
+                v = u + w
+                if vis[v] & ta:
+                    if vis[v] == ta:
+                        return da + db + 1
+                    vis[v] = ma
+                    if k < 0:
+                        k = v
+                    elif more is None:
+                        more = [k, v]
+                    else:
+                        more.append(v)
+                v = u - w
+                if vis[v] & ta:
+                    if vis[v] == ta:
+                        return da + db + 1
+                    vis[v] = ma
+                    if k < 0:
+                        k = v
+                    elif more is None:
+                        more = [k, v]
+                    else:
+                        more.append(v)
+                da += 1
+                if more is not None:
+                    fa = more
+                    break
+                if k < 0:
+                    return -1
+                u = k
+            continue
+        nxt = []
+        push = nxt.append
+        for u in fa:
+            v = u + 1
+            if vis[v] & ta:
+                if vis[v] == ta:
+                    return da + db + 1
+                vis[v] = ma
+                push(v)
+            v = u - 1
+            if vis[v] & ta:
+                if vis[v] == ta:
+                    return da + db + 1
+                vis[v] = ma
+                push(v)
+            v = u + w
+            if vis[v] & ta:
+                if vis[v] == ta:
+                    return da + db + 1
+                vis[v] = ma
+                push(v)
+            v = u - w
+            if vis[v] & ta:
+                if vis[v] == ta:
+                    return da + db + 1
+                vis[v] = ma
+                push(v)
+        if not nxt:
             return -1
-        if not new.isdisjoint(fb):
-            return da + db + 1
-        unseen -= fa
-        fa = new
+        fa = nxt
         da += 1
 
 
@@ -66,8 +141,8 @@ def main():
     out = []
     table = bytearray(256)
     for ch in b'.SE':
-        table[ch] = 1
-    # 1 for an open cell, 0 for a wall or a line feed: the LF ending every
+        table[ch] = 6
+    # 6 for an open cell, 0 for a wall or a line feed: the LF ending every
     # row doubles as the wall column that stops moves off the side edges.
     mask = data.translate(table)
     n = len(data)
